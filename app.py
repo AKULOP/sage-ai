@@ -6,7 +6,11 @@ from google.genai import types
 st.set_page_config(page_title="Sage", page_icon="🤖")
 st.title("🤖 Sage")
 
-api_key = st.secrets.get("GEMINI_API_KEY") or os.environ.get("GEMINI_API_KEY")
+try:
+    api_key = st.secrets["GEMINI_API_KEY"]
+except Exception:
+    api_key = os.environ.get("GEMINI_API_KEY")
+
 client = genai.Client(api_key=api_key)
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"]
 SYSTEM = (
