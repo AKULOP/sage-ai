@@ -1,4 +1,6 @@
 import os
+import hmac
+import hashlib
 import streamlit as st
 from google import genai
 from google.genai import types
@@ -23,6 +25,69 @@ SYSTEM = (
     "If you are unsure about something, say so honestly."
 )
 
+# ---------- accounts ----------
+def hash_pw(password, salt):
+    return hashlib.pbkdf2_hmac(
+        "sha256", password.encode(), bytes.fromhex(salt), 200_000
+    ).hex()
+
+def get_user(name):
+    rows = sb.table("users").select("*").eq("username", name).execute().data
+    return rows[0] if rows else None
+
+def register(name, password):
+    if get_user(name):
+        return False, "That name is already taken."
+    salt = os.urandom(16).hex()
+    sb.table("users").insert(
+        {"username": name, "salt": salt, "pw_hash": hash_pw(password, salt)}
+    ).execute()
+    return True, ""
+
+def check_login(name, password):
+    u = get_user(name)
+    if not u:
+        return False
+    return hmac.compare_digest(u["pw_hash"], hash_pw(password, u["salt"]))
+
+if "user" not in st.session_state:
+    st.session_state.user = None
+
+if not st.session_state.user:
+    tab_in, tab_up = st.tabs(["Log in", "Sign up"])
+    with tab_in:
+        n = st.text_input("Name", key="in_name").strip().lower()
+        p = st.text_input("Password", type="password", key="in_pw")
+        if st.button("Log in"):
+            try:
+                if check_login(n, p):
+                    st.session_state.user = n
+                    st.rerun()
+                else:
+                    st.error("Wrong name or password.")
+            except Exception as e:
+                st.error(f"Error: {e}")
+    with tab_up:
+        n2 = st.text_input("Choose a name", key="up_name").strip().lower()
+        p2 = st.text_input("Choose a password (6+ characters)", type="password", key="up_pw")
+        if st.button("Create account"):
+            if not n2 or len(p2) < 6:
+                st.error("Enter a name and a password of at least 6 characters.")
+            else:
+                try:
+                    ok, msg = register(n2, p2)
+                    if ok:
+                        st.session_state.user = n2
+                        st.rerun()
+                    else:
+                        st.error(msg)
+                except Exception as e:
+                    st.error(f"Error: {e}")
+    st.stop()
+
+user = st.session_state.user
+
+# ---------- chat memory ----------
 def load_history(user):
     try:
         rows = (sb.table("messages").select("role,text")
@@ -39,14 +104,16 @@ def save_message(user, role, text):
     except Exception as e:
         st.sidebar.error(f"Could not save: {e}")
 
-user = st.sidebar.text_input("Your name (picks your chat history)").strip().lower()
-if not user:
-    st.info("Enter your name in the sidebar (top left arrow) to start.")
-    st.stop()
-
 if st.session_state.get("loaded_for") != user:
     st.session_state.messages = load_history(user)
     st.session_state.loaded_for = user
+
+st.sidebar.write(f"Logged in as **{user}**")
+if st.sidebar.button("Log out"):
+    st.session_state.user = None
+    st.session_state.messages = []
+    st.session_state.loaded_for = None
+    st.rerun()
 
 if st.sidebar.button("🗑️ Delete my chat history"):
     sb.table("messages").delete().eq("username", user).execute()
